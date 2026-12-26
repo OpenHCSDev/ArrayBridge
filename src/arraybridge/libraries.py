@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, ClassVar, Generic, ParamSpec, Protocol, TypeVa
 
 from metaclass_registry import AutoRegisterMeta
 
+from arraybridge.array_geometry import ArrayGeometry
 from arraybridge.array_payload import ArrayPayload
 from arraybridge.arrays import Array
 from arraybridge.conversion import ConversionRoute, StaysInPlace
@@ -1927,8 +1928,8 @@ class PyclesperantoLibrary(
         return self.module.push(data)
 
     def accepts(self, value: object) -> bool:
-        # pyclesperanto kernels push any host array they receive.
-        return hasattr(value, "shape")
+        # pyclesperanto kernels push any host or device array with concrete geometry.
+        return ArrayGeometry.from_declared(value) is not None
 
     @staticmethod
     def _require_z_axis(axis: Axis) -> None:
