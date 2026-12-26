@@ -53,9 +53,9 @@ from typing import TYPE_CHECKING, ClassVar, Generic, ParamSpec, Protocol, TypeVa
 
 from metaclass_registry import AutoRegisterMeta
 
+from arraybridge.array_geometry import ArrayGeometry
 from arraybridge.array_payload import ArrayPayload
 from arraybridge.arrays import Array
-from arraybridge.array_geometry import ArrayGeometry
 from arraybridge.conversion import ConversionRoute, StaysInPlace
 from arraybridge.devices import HOST, AcceleratorDevice, Device, HostDevice, NamedDevice
 

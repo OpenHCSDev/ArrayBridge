@@ -9,6 +9,7 @@ _Axis = int | tuple[int, ...]
 class dtype:
     name: str
     itemsize: int
+    kind: str
     def __init__(self, dtype: object) -> None: ...
 
 class generic: ...
