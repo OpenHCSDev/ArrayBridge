@@ -1,18 +1,20 @@
 name: GPU Tests (Manual - Comprehensive GPU Testing)
 
 on:
-  workflow_dispatch:  # Manual trigger only
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   gpu-test:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
 
@@ -23,29 +25,11 @@ jobs:
 
       - name: Install CPU-available frameworks
         run: |
-          # Install CPU versions of frameworks for testing
-          # (Real GPU tests would need actual CUDA infrastructure)
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install jax jaxlib
-          echo "Installed PyTorch (CPU) and JAX for testing"
-
-      - name: Check framework availability
-        run: |
-          python -c "
-          import sys
-          frameworks = ['numpy', 'torch', 'jax', 'cupy', 'tensorflow', 'pyclesperanto']
-          for fw in frameworks:
-              try:
-                  __import__(fw)
-                  print(f'✓ {fw} available')
-              except ImportError:
-                  print(f'✗ {fw} not available (will be skipped)')
-          "
 
       - name: Run comprehensive GPU cleanup tests
         run: |
-          # Run all GPU cleanup tests
-          # Tests will use frameworks if available, skip gracefully if not
           pytest -v tests/test_libraries.py \
             --cov=arraybridge \
             --cov-report=term-missing \
@@ -53,27 +37,11 @@ jobs:
             --tb=short \
             -ra
 
-      - name: Run framework-specific GPU tests
-        run: |
-          # Run tests marked for specific frameworks
-          pytest -v tests/ -k "gpu or cupy or torch or tensorflow or jax or pyclesperanto" \
-            --cov=arraybridge \
-            --cov-report=term-missing \
-            -ra || true
-
-      - name: Test results summary
-        if: always()
-        run: |
-          echo "GPU Testing Complete!"
-          echo "Note: Full GPU testing requires NVIDIA CUDA infrastructure."
-          echo "For complete GPU testing, use a system with NVIDIA GPUs installed."
-
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gpu-test-coverage-report
           path: |
             htmlcov/
             .coverage
-
