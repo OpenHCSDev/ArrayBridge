@@ -337,41 +337,34 @@ git push origin feature/your-feature-name
 
 ### 1. Update Version
 
-Update all three validated version projections with the side-effect-free helper:
-
-```bash
-python scripts/update_version.py 0.3.0
-```
-
-Review the package, project, and documentation changes, then run
-`python scripts/verify_release_ready.py --allow-dirty` before committing.
+Update `__version__` in `src/arraybridge/__init__.py` (`pyproject.toml` reads it dynamically).
 
 ### 2. Update Changelog
 
-Add release notes to `CHANGELOG.md` (if exists) or create GitHub release notes.
+Add release notes to `CHANGELOG.md` (if present) or prepare GitHub release notes.
 
-### 3. Validate, Commit, and Push
+### 3. Validate, Commit, and Open a Pull Request
 
 ```bash
-ruff check src tests scripts
-black --check src scripts
-mypy src stubs
+ruff check src tests
+black --check src tests
+mypy src
 pytest
 python -m sphinx -E -W --keep-going -b html docs/source /tmp/arraybridge-docs
-git commit
-git push origin HEAD:main
 ```
+
+Merge the version-bump pull request to `main` once all required CI checks pass.
 
 ### 4. Create the Release Tag
 
-After the pushed commit is exactly `origin/main`, run:
+After the post-merge `CI` workflow succeeds on `origin/main`, push an annotated release tag:
 
 ```bash
-python scripts/release.py
+git tag -a v0.5.4 origin/main -m "Release v0.5.4"
+git push origin v0.5.4
 ```
 
-The script validates the clean published commit, confirms the PyPI version, and
-pushes the matching annotated tag.
+`OpenHCSDev/release-ops` verifies the immutable release commit, green `main` CI evidence, and package metadata before publishing to PyPI via OIDC Trusted Publishing.
 
 ### 5. Automated Publishing
 
