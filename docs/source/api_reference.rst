@@ -274,3 +274,7 @@ library classes are in ``arraybridge.libraries``, and the route classes in
 .. automodule:: arraybridge.conversion
    :members:
    :member-order: bysource
+
+.. automodule:: arraybridge.wire_frame
+   :members:
+   :member-order: bysource

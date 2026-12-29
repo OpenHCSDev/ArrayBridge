@@ -10,7 +10,7 @@ attribute access instead of at import time. Declaration-only consumers
 NumPy/numcodecs import cost.
 """
 
-__version__ = "0.5.3"
+__version__ = "0.5.4"
 
 _LAZY_EXPORTS: dict[str, str] = {
     "MemoryType": ".types",
@@ -28,6 +28,13 @@ _LAZY_EXPORTS: dict[str, str] = {
     "MemoryContractAttribute": ".types",
     "ArrayPayload": ".array_payload",
     "ArrayGeometry": ".array_geometry",
+    "ArrayAxisSlice": ".wire_frame",
+    "ArrayRoiSelection": ".wire_frame",
+    "ArrayWireCompression": ".wire_frame",
+    "RawArrayWireCompression": ".wire_frame",
+    "ZlibArrayWireCompression": ".wire_frame",
+    "ArrayWireHeader": ".wire_frame",
+    "ArrayWireFrame": ".wire_frame",
     "convert_memory": ".converters",
     "detect_memory_type": ".converters",
     "memory_types": ".decorators",
