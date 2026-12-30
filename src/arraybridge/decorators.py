@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar, ParamSpec, TypeVar
 
-import numpy as np
 from metaclass_registry import AutoRegisterMeta, RegistryFamily, RegistryKeyAttribute
 from python_introspect import RuntimeParameterDeclarationABC
 
@@ -52,6 +51,8 @@ class DtypeConversion(Enum):
     @property
     def numpy_dtype(self):
         """Get the corresponding numpy dtype."""
+        import numpy as np
+
         dtype_map = {
             self.UINT8: np.uint8,
             self.UINT16: np.uint16,
