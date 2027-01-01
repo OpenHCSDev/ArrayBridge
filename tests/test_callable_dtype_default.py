@@ -58,6 +58,4 @@ def test_undeclared_defaults_still_preserve_input_dtype():
 
 def test_untyped_default_is_rejected_at_decoration():
     with pytest.raises(TypeError, match="DtypeConversionConfig"):
-        numpy_func(dtype_config_default={"default_dtype_conversion": "native"})(
-            lambda image: image
-        )
+        numpy_func(dtype_config_default={"default_dtype_conversion": "native"})(lambda image: image)

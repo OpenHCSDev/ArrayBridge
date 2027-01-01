@@ -5,11 +5,12 @@ from __future__ import annotations
 import operator
 import sys
 from dataclasses import dataclass
-from typing import Any, SupportsIndex
+from typing import SupportsIndex
 
 from arraybridge.array_payload import ArrayPayload
 
 _NUMERIC_ARRAY_KINDS = frozenset("biufcmM")
+_READ_SHAPE = operator.attrgetter("shape")
 
 
 def _coerce_axis_extent(axis_size: SupportsIndex) -> int:
@@ -44,11 +45,11 @@ class ArrayGeometry:
         return len(self.shape)
 
     @classmethod
-    def _declared_geometry(cls, data: Any) -> tuple[bool, ArrayGeometry | None]:
+    def _declared_geometry(cls, data: object) -> tuple[bool, ArrayGeometry | None]:
         if _is_numpy_dtype(data):
             return True, None
         try:
-            declared_shape = data.shape
+            declared_shape = _READ_SHAPE(data)
         except AttributeError:
             return False, None
         except (TypeError, ValueError):
@@ -99,6 +100,6 @@ class ArrayGeometry:
         geometry = cls.from_value(value)
         if geometry is None:
             raise TypeError(
-                f"{value_name} requires concrete array geometry, got " f"{type(value).__name__}."
+                f"{value_name} requires concrete array geometry, got {type(value).__name__}."
             )
         return geometry

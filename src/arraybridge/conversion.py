@@ -47,9 +47,7 @@ def _is_array_of_both(data: S, source: ArrayLibrary[S], target: ArrayLibrary[T])
 
 
 def _imports_dlpack(library: ArrayLibrary[T]) -> TypeGuard[DLPackImport[T]]:
-    from arraybridge.libraries import DLPackImport
-
-    return isinstance(library, DLPackImport)
+    return library.imports_dlpack
 
 
 class RouteDeclinedError(Exception):
@@ -533,9 +531,12 @@ class ConversionCounters(ConversionObserver):
                 tuple(map(str, part)) if isinstance(part, list) else str(part)
                 for part in (row[name] for name in _IDENTITY_FIELDS)
             )
-            counters._add(
-                key, int(str(row["count"])), int(str(row["nbytes"])), float(str(row["seconds"]))
+            _decoded_row = ConversionTotal(
+                count=int(str(row["count"])),
+                nbytes=int(str(row["nbytes"])),
+                seconds=float(str(row["seconds"])),
             )
+            counters._add(key, _decoded_row.count, _decoded_row.nbytes, _decoded_row.seconds)
         return counters
 
     def format_table(self) -> str:

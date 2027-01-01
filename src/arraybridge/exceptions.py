@@ -19,8 +19,7 @@ class MemoryConversionError(Exception):
         self.reason = reason
 
         message = (
-            f"Cannot convert from {source_type} to {target_type} using {method}. "
-            f"Reason: {reason}"
+            f"Cannot convert from {source_type} to {target_type} using {method}. Reason: {reason}"
         )
 
         super().__init__(message)

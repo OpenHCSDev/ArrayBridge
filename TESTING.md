@@ -49,11 +49,11 @@ uv venv -p 3.12 .venv-gpu
 uv pip install -p .venv-gpu/bin/python -e ".[dev,gpu]"
 .venv-gpu/bin/python -m pytest -q --no-cov -ra
 .venv-gpu/bin/python -m pytest -q --no-cov -ra -m "gpu or cupy or torch or tensorflow or jax or pyclesperanto"
-.venv-gpu/bin/python -m pytest -q --no-cov -ra tests/test_operation_soundness.py
+.venv-gpu/bin/python -m pytest -q --no-cov -ra tests/invariants/test_operation_soundness.py
 .venv-gpu/bin/python host_call_check.py
 ```
 
-`tests/test_operation_soundness.py` calls every array operation of every
+`tests/invariants/test_operation_soundness.py` calls every array operation of every
 installed library on its first device; no skip should name an installed
 library. `host_call_check.py` is:
 

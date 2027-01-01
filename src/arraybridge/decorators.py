@@ -16,13 +16,12 @@ its ``ArrayLibrary`` class. The decorator named after a library (``numpy``,
 import functools
 import inspect
 import logging
-from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from abc import abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar, ParamSpec, TypeVar
+from typing import ParamSpec, TypeVar
 
-from metaclass_registry import AutoRegisterMeta, RegistryFamily, RegistryKeyAttribute
 from python_introspect import RuntimeParameterDeclarationABC
 
 from arraybridge.array_payload import ArrayPayload
@@ -62,6 +61,33 @@ class DtypeConversion(Enum):
             self.FLOAT64: np.float64,
         }
         return dtype_map.get(self, None)
+
+    def convert_fixed_output(
+        self,
+        array: Array,
+        scale_func: Callable[[Array, DType], Array],
+    ) -> Array:
+        """Convert ``array`` when this policy mandates a fixed target dtype."""
+        target_dtype = self.numpy_dtype
+        if target_dtype is not None:
+            return scale_func(array, target_dtype)
+        return array
+
+    def convert_preserved_output(
+        self,
+        array: Array,
+        *,
+        original_dtype_name: str,
+        array_dtype_name: str,
+        scale_func: Callable[[Array, DType], Array],
+    ) -> Array:
+        """Convert ``array`` to ``original_dtype_name`` or this policy's fixed target dtype."""
+        target_dtype = self.numpy_dtype
+        if target_dtype is not None:
+            return scale_func(array, target_dtype)
+        if self is DtypeConversion.PRESERVE_INPUT and array_dtype_name != original_dtype_name:
+            return scale_func(array, original_dtype_name)
+        return array
 
 
 class DtypeConversionConfig(RuntimeParameterDeclarationABC):
@@ -134,142 +160,24 @@ class PreserveInputDtypeConfig(DtypeConversionConfig):
 PRESERVE_INPUT_DTYPE_CONFIG = PreserveInputDtypeConfig()
 
 
-class EnumValueRegistryKeyMixin:
-    """Derive AutoRegisterMeta strategy labels from enum-valued class members."""
-
-    strategy_label: ClassVar[str | None] = None
-
-    def __init_subclass__(cls, **kwargs: object) -> None:
-        super().__init_subclass__(**kwargs)
-        member = cls.registry_enum_member()
-        if isinstance(member, Enum) and cls.__dict__.get("strategy_label") is None:
-            cls.strategy_label = member.value
-
-    @classmethod
-    @abstractmethod
-    def registry_enum_member(cls) -> Enum | None:
-        """Return the enum member that should key this concrete strategy."""
-
-
-@dataclass(frozen=True, slots=True)
-class DtypeConversionRequest:
-    """Runtime data needed to convert one decorated function output."""
-
-    array: Array
-    original_dtype_name: str | None
-    array_dtype_name: str | None
-    scale_func: Callable[[Array, DType], Array]
-
-
-class DtypeConversionRunner(
-    EnumValueRegistryKeyMixin,
-    ABC,
-    metaclass=AutoRegisterMeta,
-):
-    """Registered dtype conversion behavior selected by DtypeConversion."""
-
-    __registry_family__ = RegistryFamily(RegistryKeyAttribute.STRATEGY_LABEL)
-    # Installed by the metaclass: each runner class under its conversion's value.
-    __registry__: ClassVar["Mapping[str, type[DtypeConversionRunner]]"]
-
-    dtype_conversion: ClassVar[DtypeConversion | None] = None
-
-    @classmethod
-    def registry_enum_member(cls) -> Enum | None:
-        return cls.dtype_conversion
-
-    @classmethod
-    def for_dtype_conversion(
-        cls,
-        dtype_conversion: DtypeConversion,
-    ) -> "DtypeConversionRunner":
-        runner: DtypeConversionRunner = cls.__registry__[dtype_conversion.value]()
-        return runner
-
-    @abstractmethod
-    def apply(self, request: DtypeConversionRequest) -> Array:
-        """Return output converted according to the configured dtype policy."""
-
-
-class PreserveInputDtypeConversionRunner(DtypeConversionRunner):
-    """Scale output back to the input dtype when the wrapped function changed it."""
-
-    dtype_conversion = DtypeConversion.PRESERVE_INPUT
-
-    def apply(self, request: DtypeConversionRequest) -> Array:
-        if (
-            request.original_dtype_name is not None
-            and request.array_dtype_name != request.original_dtype_name
-        ):
-            return request.scale_func(request.array, request.original_dtype_name)
-        return request.array
-
-
-class NativeOutputDtypeConversionRunner(DtypeConversionRunner):
-    """Keep the wrapped framework function's native output dtype."""
-
-    dtype_conversion = DtypeConversion.NATIVE_OUTPUT
-
-    def apply(self, request: DtypeConversionRequest) -> Array:
-        return request.array
-
-
-class FixedDtypeConversionRunner(DtypeConversionRunner):
-    """Scale output to the dtype declared by a fixed DtypeConversion member."""
-
-    def apply(self, request: DtypeConversionRequest) -> Array:
-        if self.dtype_conversion is None:
-            raise TypeError("FixedDtypeConversionRunner requires dtype_conversion.")
-        target_dtype = self.dtype_conversion.numpy_dtype
-        if target_dtype is None:
-            return request.array
-        return request.scale_func(request.array, target_dtype)
-
-
-class Uint8DtypeConversionRunner(FixedDtypeConversionRunner):
-    dtype_conversion = DtypeConversion.UINT8
-
-
-class Uint16DtypeConversionRunner(FixedDtypeConversionRunner):
-    dtype_conversion = DtypeConversion.UINT16
-
-
-class Int16DtypeConversionRunner(FixedDtypeConversionRunner):
-    dtype_conversion = DtypeConversion.INT16
-
-
-class Int32DtypeConversionRunner(FixedDtypeConversionRunner):
-    dtype_conversion = DtypeConversion.INT32
-
-
-class Float32DtypeConversionRunner(FixedDtypeConversionRunner):
-    dtype_conversion = DtypeConversion.FLOAT32
-
-
-class Float64DtypeConversionRunner(FixedDtypeConversionRunner):
-    dtype_conversion = DtypeConversion.FLOAT64
-
-
-class KeywordOnlySignatureExtension:
-    """Insert decorator-owned keyword-only parameters in valid signature order."""
-
-    def __init__(self, signature: inspect.Signature):
-        self.signature = signature
-
-    def with_parameter(self, parameter: inspect.Parameter) -> inspect.Signature:
-        parameters = list(self.signature.parameters.values())
-        if parameter.name in self.signature.parameters:
-            return self.signature
-        insertion_index = self._insertion_index(parameters)
-        parameters.insert(insertion_index, parameter)
-        return self.signature.replace(parameters=parameters)
-
-    @staticmethod
-    def _insertion_index(parameters: list[inspect.Parameter]) -> int:
-        for index, candidate in enumerate(parameters):
-            if candidate.kind is inspect.Parameter.VAR_KEYWORD:
-                return index
-        return len(parameters)
+def _with_keyword_only_parameter(
+    signature: inspect.Signature,
+    parameter: inspect.Parameter,
+) -> inspect.Signature:
+    """Insert a decorator-owned keyword-only parameter before any **kwargs."""
+    if parameter.name in signature.parameters:
+        return signature
+    parameters = list(signature.parameters.values())
+    insertion_index = next(
+        (
+            index
+            for index, candidate in enumerate(parameters)
+            if candidate.kind is inspect.Parameter.VAR_KEYWORD
+        ),
+        len(parameters),
+    )
+    parameters.insert(insertion_index, parameter)
+    return signature.replace(parameters=parameters)
 
 
 def memory_types(
@@ -352,9 +260,6 @@ def wrap_dtype_preserving_callable(
 
         # Store original dtype
         original_dtype = getattr(image, "dtype", None)
-        original_dtype_name = (
-            None if original_dtype is None else input_library.dtype_name(original_dtype)
-        )
 
         # Handle slice_by_slice processing for 3D arrays
         if slice_by_slice and hasattr(image, "ndim") and image.ndim == 3:
@@ -368,13 +273,13 @@ def wrap_dtype_preserving_callable(
                 return array.map_array_payload(_apply_dtype_conversion)
             if not hasattr(array, "dtype"):
                 return array
-            return DtypeConversionRunner.for_dtype_conversion(dtype_conversion).apply(
-                DtypeConversionRequest(
-                    array=array,
-                    original_dtype_name=original_dtype_name,
-                    array_dtype_name=output_library.dtype_name(array.dtype),
-                    scale_func=scale_func,
-                )
+            if original_dtype is None:
+                return dtype_conversion.convert_fixed_output(array, scale_func)
+            return dtype_conversion.convert_preserved_output(
+                array,
+                original_dtype_name=input_library.dtype_name(original_dtype),
+                array_dtype_name=output_library.dtype_name(array.dtype),
+                scale_func=scale_func,
             )
 
         # Apply dtype conversion to the main output. Conversion errors are
@@ -388,13 +293,15 @@ def wrap_dtype_preserving_callable(
 
     # Update function signature to include new parameters
     try:
-        dtype_signature = KeywordOnlySignatureExtension(inspect.signature(func)).with_parameter(
+        dtype_signature = _with_keyword_only_parameter(
+            inspect.signature(func),
             SliceBySliceRuntimeParameter.parameter(
                 default_value=slice_by_slice_default,
-            )
+            ),
         )
-        dtype_signature = KeywordOnlySignatureExtension(dtype_signature).with_parameter(
-            DtypeConversionConfig.parameter(default_value=default_dtype_config)
+        dtype_signature = _with_keyword_only_parameter(
+            dtype_signature,
+            DtypeConversionConfig.parameter(default_value=default_dtype_config),
         )
         setattr(dtype_wrapper, "__signature__", dtype_signature)
 

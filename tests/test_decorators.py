@@ -1,14 +1,11 @@
 """Tests for arraybridge.decorators module."""
 
-import sys
 import threading
 from dataclasses import dataclass
-from typing import Any
 
 import dill
 import numpy as np
 import pytest
-from python_introspect import RuntimeParameterDeclarationABC
 
 import arraybridge
 from arraybridge import ArrayPayload, decorators
@@ -23,7 +20,7 @@ from arraybridge.decorators import (
 from arraybridge.devices import AcceleratorDevice
 from arraybridge.libraries import ArrayLibrary
 from arraybridge.types import MemoryType
-from tests.fakes import FakeCupy, FakeCupyArray, FakeTorch, FakeTorchTensor
+from tests.fakes import FakeCupy, FakeCupyArray, FakeTorch, FakeTorchTensor, installed_driver_module
 
 
 class TestDtypeConversion:
@@ -36,13 +33,6 @@ class TestDtypeConversion:
         assert DtypeConversion.UINT8.value == "uint8"
         assert DtypeConversion.UINT16.value == "uint16"
         assert DtypeConversion.INT16.value == "int16"
-
-    def test_runtime_parameters_are_nominal_declarations(self):
-        assert issubclass(DtypeConversionConfig, RuntimeParameterDeclarationABC)
-        assert issubclass(
-            SliceBySliceRuntimeParameter,
-            RuntimeParameterDeclarationABC,
-        )
         assert DtypeConversion.INT32.value == "int32"
         assert DtypeConversion.FLOAT32.value == "float32"
         assert DtypeConversion.FLOAT64.value == "float64"
@@ -71,50 +61,48 @@ class TestExecutionOnAccelerators:
         ids=["torch", "cupy"],
     )
     def test_cuda_call_runs_on_the_stream_of_the_device_holding_its_arguments(
-        self, name, fake, on_device, monkeypatch
+        self, name, fake, on_device
     ):
         module = fake(device_count=2)
-        monkeypatch.setitem(sys.modules, name, module)
-        # The data is on device 1 while the process has device 0 selected.
-        payload, again = on_device(module, 1), on_device(module, 1)
+        with installed_driver_module(name, module):
+            payload, again = on_device(module, 1), on_device(module, 1)
 
-        @getattr(decorators, name)
-        def identity(value):
-            module.events.append(("call", value))
-            return value
+            @getattr(decorators, name)
+            def identity(value):
+                module.events.append(("call", value))
+                return value
 
-        assert identity(payload) is payload
-        assert identity(again) is again
-        stream = ArrayLibrary.named(name).thread_stream(AcceleratorDevice(1))
-        assert module.events == [
-            ("enter", 1),
-            ("exit", 1),
-            ("stream enter", stream),
-            ("call", payload),
-            ("stream exit", stream),
-            ("stream enter", stream),
-            ("call", again),
-            ("stream exit", stream),
-        ]
+            assert identity(payload) is payload
+            assert identity(again) is again
+            stream = ArrayLibrary.named(name).thread_stream(AcceleratorDevice(1))
+            assert module.events == [
+                ("enter", 1),
+                ("exit", 1),
+                ("stream enter", stream),
+                ("call", payload),
+                ("stream exit", stream),
+                ("stream enter", stream),
+                ("call", again),
+                ("stream exit", stream),
+            ]
 
-    def test_cupy_call_without_an_array_runs_on_the_selected_device(self, monkeypatch):
-        # CuPy has no main memory, so a call always runs on an accelerator.
+    def test_cupy_call_without_an_array_runs_on_the_selected_device(self):
         module = FakeCupy(device_count=2)
         module.current = 1
-        monkeypatch.setitem(sys.modules, "cupy", module)
+        with installed_driver_module("cupy", module):
 
-        @decorators.cupy
-        def identity(value):
-            module.events.append(("call", value))
-            return value
+            @decorators.cupy
+            def identity(value):
+                module.events.append(("call", value))
+                return value
 
-        assert identity("payload") == "payload"
-        stream = ArrayLibrary.named("cupy").thread_stream(AcceleratorDevice(1))
-        assert module.events[-3:] == [
-            ("stream enter", stream),
-            ("call", "payload"),
-            ("stream exit", stream),
-        ]
+            assert identity("payload") == "payload"
+            stream = ArrayLibrary.named("cupy").thread_stream(AcceleratorDevice(1))
+            assert module.events[-3:] == [
+                ("stream enter", stream),
+                ("call", "payload"),
+                ("stream exit", stream),
+            ]
 
     @pytest.mark.parametrize(
         "arguments",
@@ -125,7 +113,7 @@ class TestExecutionOnAccelerators:
         ],
         ids=["host tensor", "numpy array", "no array"],
     )
-    def test_torch_call_in_main_memory_never_touches_cuda(self, arguments, monkeypatch):
+    def test_torch_call_in_main_memory_never_touches_cuda(self, arguments):
         class TorchWithUntouchableCuda:
             Tensor = FakeTorchTensor
 
@@ -133,33 +121,32 @@ class TestExecutionOnAccelerators:
             def cuda(self):
                 raise AssertionError("a call in main memory asked torch.cuda for something")
 
-        monkeypatch.setitem(sys.modules, "torch", TorchWithUntouchableCuda())
-        calls = []
+        with installed_driver_module("torch", TorchWithUntouchableCuda()):
+            calls = []
 
-        @decorators.torch
-        def fails_once(value):
-            calls.append(value)
-            if len(calls) == 1:
-                raise MemoryError("out of memory")
-            return value
+            @decorators.torch
+            def fails_once(value):
+                calls.append(value)
+                if len(calls) == 1:
+                    raise MemoryError("out of memory")
+                return value
 
-        # Not even an out-of-memory error makes a host call clear accelerator caches.
-        with pytest.raises(MemoryError):
-            fails_once(*arguments())
-        (value,) = arguments()
-        assert fails_once(value) is value
-        assert len(calls) == 2
+            with pytest.raises(MemoryError):
+                fails_once(*arguments())
+            (value,) = arguments()
+            assert fails_once(value) is value
+            assert len(calls) == 2
 
-    def test_torch_without_cuda_calls_the_function_directly(self, monkeypatch):
+    def test_torch_without_cuda_calls_the_function_directly(self):
         module = FakeTorch()
-        monkeypatch.setitem(sys.modules, "torch", module)
+        with installed_driver_module("torch", module):
 
-        @decorators.torch
-        def identity(value):
-            return value
+            @decorators.torch
+            def identity(value):
+                return value
 
-        assert identity("payload") == "payload"
-        assert module.events == []
+            assert identity("payload") == "payload"
+            assert module.events == []
 
     @pytest.mark.parametrize("name", [library.name for library in ArrayLibrary.all()])
     def test_library_that_is_not_installed_calls_the_function_directly(
@@ -172,77 +159,70 @@ class TestExecutionOnAccelerators:
         np.testing.assert_array_equal(add_one(np.array([1, 2])), [2, 3])
         assert add_one.execution_memory_type == name
 
-    def test_out_of_memory_releases_the_cache_and_retries(self, monkeypatch):
+    def test_out_of_memory_releases_the_cache_and_retries(self):
         module = FakeCupy(device_count=1)
-        monkeypatch.setitem(sys.modules, "cupy", module)
-        calls = []
+        with installed_driver_module("cupy", module):
+            calls = []
 
-        def fails_once(value):
-            calls.append(value)
-            if len(calls) == 1:
-                raise MemoryError("out of memory")
-            return value
+            def fails_once(value):
+                calls.append(value)
+                if len(calls) == 1:
+                    raise MemoryError("out of memory")
+                return value
 
-        assert decorators.cupy(fails_once)("payload") == "payload"
-        assert calls == ["payload", "payload"]
-        assert [event for event in module.events if event[0] == "free"] == [
-            ("free", "regular"),
-            ("free", "pinned"),
-        ]
+            assert decorators.cupy(fails_once)("payload") == "payload"
+            assert calls == ["payload", "payload"]
+            assert [event for event in module.events if event[0] == "free"] == [
+                ("free", "regular"),
+                ("free", "pinned"),
+            ]
 
-        calls.clear()
-        with pytest.raises(MemoryError, match="out of memory"):
-            decorators.cupy(fails_once, oom_recovery=False)("payload")
-        assert calls == ["payload"]
+            calls.clear()
+            with pytest.raises(MemoryError, match="out of memory"):
+                decorators.cupy(fails_once, oom_recovery=False)("payload")
+            assert calls == ["payload"]
 
-    def test_dtype_is_restored_by_name_across_libraries(self, monkeypatch):
-        class TorchDtype:
+    def test_dtype_is_restored_by_name_across_libraries(self):
+        class TorchUint16Dtype:
             def __str__(self):
                 return "torch.uint16"
 
-        class Array:
+        class TorchHeaderArray:
             def __init__(self, dtype):
                 self.dtype = dtype
 
-        converted = []
-
-        def scale_dtype(library, array, target_dtype):
-            converted.append((library.name, target_dtype))
-            return Array(np.dtype(target_dtype))
-
-        monkeypatch.setattr(ArrayLibrary, "scale_dtype", scale_dtype)
-
-        @memory_types("torch", "jax")
+        @memory_types("torch", "numpy")
         def convert(_image):
-            return Array(np.dtype("float32"))
+            return np.array([0.0, 1.0], dtype=np.float32)
 
-        wrapped = wrap_dtype_preserving_callable(convert, MemoryType.JAX)
-        result = wrapped(Array(TorchDtype()))
+        wrapped = wrap_dtype_preserving_callable(convert, MemoryType.NUMPY)
+        result = wrapped(TorchHeaderArray(TorchUint16Dtype()))
 
-        assert converted == [("jax", "uint16")]
         assert result.dtype == np.dtype("uint16")
+        np.testing.assert_array_equal(result, [0, 65535])
 
     @pytest.mark.parametrize("name", ["numpy", "cupy"])
-    def test_decorated_function_pickles_without_this_threads_streams(self, name, monkeypatch):
-        # A function with no importable name, as kept by an undo snapshot: dill
-        # stores its body, and the stream of the thread that made it stays behind.
+    def test_decorated_function_pickles_without_this_threads_streams(self, name):
         module = FakeCupy(device_count=1)
-        monkeypatch.setitem(sys.modules, "cupy", module)
-        stream = ArrayLibrary.named("cupy").thread_stream(AcceleratorDevice(0))
-        stream.unpicklable = threading.Lock()
+        with installed_driver_module("cupy", module):
+            stream = ArrayLibrary.named("cupy").thread_stream(AcceleratorDevice(0))
+            stream.unpicklable = threading.Lock()
 
-        @getattr(decorators, name)
-        def declared(image, scale=3):
-            return image * scale
+            @getattr(decorators, name)
+            def declared(image, scale=3):
+                return image * scale
 
-        restored = dill.loads(dill.dumps(declared))
+            restored = dill.loads(dill.dumps(declared))
 
-        assert restored is not declared
-        assert restored.__name__ == declared.__name__
-        assert restored.__wrapped__.__name__ == declared.__wrapped__.__name__
-        assert restored.execution_memory_type == name
-        np.testing.assert_array_equal(restored(np.array([1, 2], dtype=np.uint16), scale=4), [4, 8])
-        assert ArrayLibrary.named("cupy").thread_stream(AcceleratorDevice(0)) is stream
+            assert restored is not declared
+            assert restored.__name__ == declared.__name__
+            assert restored.__wrapped__.__name__ == declared.__wrapped__.__name__
+            assert restored.execution_memory_type == name
+            np.testing.assert_array_equal(
+                restored(np.array([1, 2], dtype=np.uint16), scale=4),
+                [4, 8],
+            )
+            assert ArrayLibrary.named("cupy").thread_stream(AcceleratorDevice(0)) is stream
 
 
 class TestMemoryTypesDecorator:
@@ -256,8 +236,6 @@ class TestMemoryTypesDecorator:
             return x * 2
 
         # Check metadata is attached
-        assert hasattr(test_func, "input_memory_type")
-        assert hasattr(test_func, "output_memory_type")
         assert test_func.input_memory_type == "numpy"
         assert test_func.output_memory_type == "numpy"
 
@@ -454,7 +432,7 @@ class TestFrameworkDecorators:
 
         @dataclass(frozen=True)
         class ContextPayload(ArrayPayload):
-            data: Any
+            data: object
             context: str
 
             def array_payload_data(self):

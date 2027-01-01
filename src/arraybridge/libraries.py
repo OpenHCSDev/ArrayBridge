@@ -482,23 +482,59 @@ class ArrayLibrary(Generic[NativeT], metaclass=AutoRegisterMeta):
         """The scope of the accelerator holding ``reference``; host data needs none."""
 
         device = self.device_of(reference)
-        if isinstance(device, AcceleratorDevice):
-            return self.device_scope(device)
-        return nullcontext()
+        return device.handle_array_scope(self)
 
     # Each device parent answers for its own kind of device and passes the rest on.
 
     def _scope(self, device: Device) -> AbstractContextManager[object]:
-        raise ValueError(f"{self.display_name} has no {device.label} device")
+        return device.scope_on(self)
 
     def _activate(self, device: Device) -> None:
-        raise ValueError(f"{self.display_name} has no {device.label} device")
+        device.activate_on(self)
 
     def _move(self, data: NativeT, device: Device) -> NativeT:
-        raise ValueError(f"{self.display_name} has no {device.label} device")
+        return device.move_on(self, data)
 
     def _place(self, data: np.ndarray, device: Device) -> NativeT:
+        return device.place_on(self, data)
+
+    def _unsupported_scope_for(self, device: Device) -> AbstractContextManager[object]:
         raise ValueError(f"{self.display_name} has no {device.label} device")
+
+    def _unsupported_activate_for(self, device: Device) -> None:
+        raise ValueError(f"{self.display_name} has no {device.label} device")
+
+    def _unsupported_move_for(self, data: NativeT, device: Device) -> NativeT:
+        del data
+        raise ValueError(f"{self.display_name} has no {device.label} device")
+
+    def _unsupported_place_for(self, data: np.ndarray, device: Device) -> NativeT:
+        del data
+        raise ValueError(f"{self.display_name} has no {device.label} device")
+
+    def _host_scope_for(self, device: HostDevice) -> AbstractContextManager[object]:
+        return self._unsupported_scope_for(device)
+
+    def _activate_host_for(self, device: HostDevice) -> None:
+        self._unsupported_activate_for(device)
+
+    def _move_to_host_for(self, data: NativeT, device: HostDevice) -> NativeT:
+        return self._unsupported_move_for(data, device)
+
+    def _place_on_host_for(self, data: np.ndarray, device: HostDevice) -> NativeT:
+        return self._unsupported_place_for(data, device)
+
+    def _accelerator_scope_for(self, device: AcceleratorDevice) -> AbstractContextManager[object]:
+        return self._unsupported_scope_for(device)
+
+    def _activate_accelerator_for(self, device: AcceleratorDevice) -> None:
+        self._unsupported_activate_for(device)
+
+    def _move_to_accelerator_for(self, data: NativeT, device: AcceleratorDevice) -> NativeT:
+        return self._unsupported_move_for(data, device)
+
+    def _place_on_accelerator_for(self, data: np.ndarray, device: AcceleratorDevice) -> NativeT:
+        return self._unsupported_place_for(data, device)
 
     # ----- running a function of this library -----
 
@@ -569,7 +605,7 @@ class ArrayLibrary(Generic[NativeT], metaclass=AutoRegisterMeta):
     def imports_dlpack(self) -> bool:
         """Whether this library can wrap another library's buffer through DLPack."""
 
-        return isinstance(self, DLPackImport)
+        return False
 
     def imports_dlpack_from(self, device: Device) -> bool:
         """Whether this library can wrap a buffer that lives on ``device``."""
@@ -801,24 +837,20 @@ class HostDevices(ArrayLibrary[NativeT]):
     def host_devices(self) -> tuple[HostDevice, ...]:
         return (HOST,)
 
-    def _scope(self, device: Device) -> AbstractContextManager[object]:
-        if isinstance(device, HostDevice):
-            return self._host_scope()
-        return super()._scope(device)
+    def _host_scope_for(self, device: HostDevice) -> AbstractContextManager[object]:
+        del device
+        return self._host_scope()
 
-    def _activate(self, device: Device) -> None:
-        if not isinstance(device, HostDevice):
-            super()._activate(device)
+    def _activate_host_for(self, device: HostDevice) -> None:
+        del device
 
-    def _move(self, data: NativeT, device: Device) -> NativeT:
-        if isinstance(device, HostDevice):
-            return self._move_to_host(data)
-        return super()._move(data, device)
+    def _move_to_host_for(self, data: NativeT, device: HostDevice) -> NativeT:
+        del device
+        return self._move_to_host(data)
 
-    def _place(self, data: np.ndarray, device: Device) -> NativeT:
-        if isinstance(device, HostDevice):
-            return self._wrap_host_array(data)
-        return super()._place(data, device)
+    def _place_on_host_for(self, data: np.ndarray, device: HostDevice) -> NativeT:
+        del device
+        return self._wrap_host_array(data)
 
     def _host_scope(self) -> AbstractContextManager[object]:
         return nullcontext()
@@ -841,12 +873,10 @@ class NumpyBufferSharing(HostDevices[NativeT]):
     """
 
     def shares_numpy_buffer_on(self, device: Device) -> bool:
-        return isinstance(device, HostDevice)
+        return device.handle_shares_numpy_buffer_on()
 
     def host_address_of(self, data: NativeT) -> int | None:
-        if not isinstance(self.device_of(data), HostDevice) or self.nbytes_of(data) == 0:
-            return None
-        return self._first_element_address(data)
+        return self.device_of(data).handle_host_address_of(data, self)
 
     @abstractmethod
     def _first_element_address(self, data: NativeT) -> int:
@@ -861,26 +891,17 @@ class AcceleratorDevices(ArrayLibrary[NativeT]):
             return ()
         return tuple(AcceleratorDevice(index) for index in range(self._accelerator_count()))
 
-    def _scope(self, device: Device) -> AbstractContextManager[object]:
-        if isinstance(device, AcceleratorDevice):
-            return self._accelerator_scope(device)
-        return super()._scope(device)
+    def _accelerator_scope_for(self, device: AcceleratorDevice) -> AbstractContextManager[object]:
+        return self._accelerator_scope(device)
 
-    def _activate(self, device: Device) -> None:
-        if isinstance(device, AcceleratorDevice):
-            self._activate_accelerator(device)
-        else:
-            super()._activate(device)
+    def _activate_accelerator_for(self, device: AcceleratorDevice) -> None:
+        self._activate_accelerator(device)
 
-    def _move(self, data: NativeT, device: Device) -> NativeT:
-        if isinstance(device, AcceleratorDevice):
-            return self._move_to_accelerator(data, device)
-        return super()._move(data, device)
+    def _move_to_accelerator_for(self, data: NativeT, device: AcceleratorDevice) -> NativeT:
+        return self._move_to_accelerator(data, device)
 
-    def _place(self, data: np.ndarray, device: Device) -> NativeT:
-        if isinstance(device, AcceleratorDevice):
-            return self._upload(data, device)
-        return super()._place(data, device)
+    def _place_on_accelerator_for(self, data: np.ndarray, device: AcceleratorDevice) -> NativeT:
+        return self._upload(data, device)
 
     @abstractmethod
     def _accelerator_count(self) -> int:
@@ -954,27 +975,38 @@ class AcceleratorDevices(ArrayLibrary[NativeT]):
 
         @functools.wraps(func)
         def on_accelerator(*args: P.args, **kwargs: P.kwargs) -> R:
+            call = functools.partial(func, *args, **kwargs)
             held_on = self._argument_device((*args, *kwargs.values()))
-            if isinstance(held_on, AcceleratorDevice):
-                device: AcceleratorDevice | None = held_on
-            elif held_on is not None or self.host_devices():
-                return func(*args, **kwargs)
-            elif self.import_if_installed() is None or not self.accelerator_devices():
-                return func(*args, **kwargs)
-            else:
-                # Every array of this library lives on an accelerator.
-                device = self._selected_accelerator()
-            scope = self._accelerator_call_scope(device)
-
-            def execute() -> R:
-                with scope:
-                    return func(*args, **kwargs)
-
-            if oom_recovery:
-                return self.run_with_oom_recovery(execute, device=device)
-            return execute()
+            if held_on is not None:
+                return held_on.run_accelerator_call(self, call, oom_recovery=oom_recovery)
+            if self.host_devices():
+                return call()
+            if self.import_if_installed() is None or not self.accelerator_devices():
+                return call()
+            return self._execute_on_accelerator(
+                self._selected_accelerator(),
+                call,
+                oom_recovery=oom_recovery,
+            )
 
         return on_accelerator
+
+    def _execute_on_accelerator(
+        self,
+        device: AcceleratorDevice | None,
+        call: Callable[[], R],
+        *,
+        oom_recovery: bool,
+    ) -> R:
+        scope = self._accelerator_call_scope(device)
+
+        def execute() -> R:
+            with scope:
+                return call()
+
+        if oom_recovery:
+            return self.run_with_oom_recovery(execute, device=device)
+        return execute()
 
 
 class CudaLibrary(AcceleratorDevices[NativeT]):
@@ -1045,7 +1077,7 @@ class DLPackImport(ArrayLibrary[NativeT]):
 
     def imports_dlpack_from(self, device: Device) -> bool:
         # A library without main-memory arrays cannot wrap a main-memory buffer.
-        return isinstance(self, HostDevices) or not isinstance(device, HostDevice)
+        return bool(self.host_devices()) or device.handle_imports_dlpack_from()
 
     def from_dlpack(self, data: DLPackPayload | object) -> NativeT | NotImplementedType:
         """Wrap an exported buffer; ``NotImplemented`` when this capsule cannot be read."""
@@ -1062,6 +1094,10 @@ class DLPackImport(ArrayLibrary[NativeT]):
     @abstractmethod
     def _import_dlpack(self, payload: DLPackPayload) -> NativeT:
         """Read one payload with the library's importer."""
+
+    @property
+    def imports_dlpack(self) -> bool:
+        return True
 
 
 class DLPackProtocolExport(ArrayLibrary[NativeT]):
@@ -1598,7 +1634,7 @@ class TensorflowLibrary(
 
     def exports_dlpack_from(self, device: Device) -> bool:
         # TensorFlow hands over accelerator tensors only.
-        return isinstance(device, AcceleratorDevice)
+        return device.handle_exports_dlpack_from()
 
     def exports_dlpack_data(self, data: tensorflow.Tensor) -> bool:
         try:
