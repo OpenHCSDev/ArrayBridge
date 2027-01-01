@@ -1,10 +1,8 @@
 """Devices are values, and each library selects, reports and moves between its own."""
 
-import importlib
 import pickle
-import sys
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
+from contextlib import ExitStack
 
 import numpy as np
 import pytest
@@ -19,9 +17,19 @@ from tests.fakes import (
     FakeTorch,
     FakeTorchTensor,
     fake_jax,
+    installed_driver_module,
+    make_foreign_namespace,
 )
 
 LIBRARIES = ArrayLibrary.all()
+
+
+@pytest.fixture
+def install_driver():
+    with ExitStack() as stack:
+        yield lambda name, mod: stack.enter_context(installed_driver_module(name, mod))
+
+
 NUMPY = ArrayLibrary.named("numpy")
 TORCH = ArrayLibrary.named("torch")
 JAX = ArrayLibrary.named("jax")
@@ -83,26 +91,26 @@ class TestNumpy:
         with pytest.raises(ValueError, match="NumPy device accelerator:0 is unavailable"):
             NUMPY.move_to_device(values, AcceleratorDevice(0))
 
-    def test_host_scope_does_not_import_numpy(self, monkeypatch):
-        monkeypatch.setattr(
-            importlib, "import_module", lambda name: pytest.fail(f"imported {name}")
+    def test_host_scope_does_not_import_numpy(self, loaded_libraries_after):
+        loaded = loaded_libraries_after(
+            "from arraybridge import HOST, ArrayLibrary\n"
+            "with ArrayLibrary.named('numpy').device_scope(HOST):\n"
+            "    pass\n"
         )
-
-        with NUMPY.device_scope(HOST):
-            pass
+        assert loaded == "[]"
 
 
 class TestTorch:
-    def test_device_of_reads_the_tensor(self, monkeypatch):
-        monkeypatch.setitem(sys.modules, "torch", FakeTorch())
+    def test_device_of_reads_the_tensor(self, install_driver):
+        install_driver("torch", FakeTorch())
 
         assert TORCH.device_of(FakeTorchTensor([1, 2])) == HOST
         assert TORCH.device_of(FakeTorchTensor([1, 2], cuda_index=1)) == AcceleratorDevice(1)
         with pytest.raises(AttributeError):
-            TORCH.device_of(SimpleNamespace())
+            TORCH.device_of(make_foreign_namespace())
 
-    def test_cuda_devices_are_numbered_as_torch_numbers_them(self, monkeypatch):
-        monkeypatch.setitem(sys.modules, "torch", FakeTorch(device_count=2))
+    def test_cuda_devices_are_numbered_as_torch_numbers_them(self, install_driver):
+        install_driver("torch", FakeTorch(device_count=2))
 
         assert TORCH.accelerator_devices() == (AcceleratorDevice(0), AcceleratorDevice(1))
         assert TORCH.available_devices() == (HOST, AcceleratorDevice(0), AcceleratorDevice(1))
@@ -111,17 +119,17 @@ class TestTorch:
                 TORCH.require_device(AcceleratorDevice(index))
 
     @pytest.mark.parametrize("index", [0, 1, 2])
-    def test_activate_selects_the_device_for_the_process(self, index, monkeypatch):
+    def test_activate_selects_the_device_for_the_process(self, index, install_driver):
         module = FakeTorch(device_count=3)
-        monkeypatch.setitem(sys.modules, "torch", module)
+        install_driver("torch", module)
 
         TORCH.activate_device(AcceleratorDevice(index))
 
         assert module.events == [("set_device", index)]
 
-    def test_move_copies_only_when_the_device_differs(self, monkeypatch):
+    def test_move_copies_only_when_the_device_differs(self, install_driver):
         module = FakeTorch(device_count=2)
-        monkeypatch.setitem(sys.modules, "torch", module)
+        install_driver("torch", module)
         on_first = FakeTorchTensor([1, 2], cuda_index=0)
 
         on_second = TORCH.move_to_device(on_first, AcceleratorDevice(1))
@@ -152,8 +160,8 @@ class TestTorch:
 
 
 class TestJax:
-    def test_cpu_install_has_no_accelerator(self, monkeypatch):
-        monkeypatch.setitem(sys.modules, "jax", fake_jax("cpu"))
+    def test_cpu_install_has_no_accelerator(self, install_driver):
+        install_driver("jax", fake_jax("cpu"))
 
         assert JAX.accelerator_devices() == ()
         assert JAX.available_devices() == (HOST,)
@@ -161,27 +169,28 @@ class TestJax:
             JAX.device_scope(AcceleratorDevice(0))
 
     @pytest.mark.parametrize("index", [-1, 2])
-    def test_scope_rejects_an_accelerator_it_does_not_list(self, index, monkeypatch):
-        monkeypatch.setitem(sys.modules, "jax", fake_jax("gpu", "gpu"))
+    def test_scope_rejects_an_accelerator_it_does_not_list(self, index, install_driver):
+        install_driver("jax", fake_jax("gpu", "gpu"))
 
         with pytest.raises(ValueError, match=f"device accelerator:{index} is unavailable"):
             JAX.device_scope(AcceleratorDevice(index))
 
-    def test_accelerators_are_numbered_among_the_gpu_devices(self, monkeypatch):
+    def test_accelerators_are_numbered_among_the_gpu_devices(self, install_driver):
         module = fake_jax("cpu", "gpu", "gpu")
-        monkeypatch.setitem(sys.modules, "jax", module)
+        install_driver("jax", module)
         cpu, _first_gpu, second_gpu = module.devices()
 
         assert JAX.accelerator_devices() == (AcceleratorDevice(0), AcceleratorDevice(1))
-        assert JAX.device_of(SimpleNamespace(device=second_gpu)) == AcceleratorDevice(1)
-        assert JAX.device_of(SimpleNamespace(device=cpu)) == HOST
-        assert JAX.device_of(SimpleNamespace(device=lambda: second_gpu)) == AcceleratorDevice(1)
+        assert JAX.device_of(make_foreign_namespace(device=second_gpu)) == AcceleratorDevice(1)
+        assert JAX.device_of(make_foreign_namespace(device=cpu)) == HOST
+        callable_dev = make_foreign_namespace(device=lambda: second_gpu)
+        assert JAX.device_of(callable_dev) == AcceleratorDevice(1)
 
 
 class TestPyclesperanto:
-    def test_move_restores_the_selected_gpu(self, monkeypatch):
+    def test_move_restores_the_selected_gpu(self, install_driver):
         module = FakePyclesperanto(current="gpu0")
-        monkeypatch.setitem(sys.modules, "pyclesperanto", module)
+        install_driver("pyclesperanto", module)
         source = object()
 
         result = PYCLESPERANTO.move_to_device(source, AcceleratorDevice(1))
@@ -190,18 +199,18 @@ class TestPyclesperanto:
         assert module.current == "gpu0"
         assert module.events == [("copy", source, result)]
 
-    def test_scope_restores_a_device_that_is_not_a_listed_gpu(self, monkeypatch):
+    def test_scope_restores_a_device_that_is_not_a_listed_gpu(self, install_driver):
         module = FakePyclesperanto(current="cpu0")
-        monkeypatch.setitem(sys.modules, "pyclesperanto", module)
+        install_driver("pyclesperanto", module)
 
         with PYCLESPERANTO.device_scope(AcceleratorDevice(1)):
             assert module.current == "gpu1"
 
         assert module.current == "cpu0"
 
-    def test_array_on_an_unlisted_device_is_not_taken_for_gpu_zero(self, monkeypatch):
+    def test_array_on_an_unlisted_device_is_not_taken_for_gpu_zero(self, install_driver):
         module = FakePyclesperanto(current="cpu0")
-        monkeypatch.setitem(sys.modules, "pyclesperanto", module)
+        install_driver("pyclesperanto", module)
         source = object()
 
         result = PYCLESPERANTO.move_to_device(source, AcceleratorDevice(0))
@@ -213,29 +222,25 @@ class TestPyclesperanto:
     @pytest.mark.parametrize(
         ("current", "array_device", "expected"),
         [
-            (SimpleNamespace(id=None, name="gpu1"), None, AcceleratorDevice(1)),
+            (make_foreign_namespace(id=None, name="gpu1"), None, AcceleratorDevice(1)),
             ("gpu0", "gpu1", AcceleratorDevice(1)),
-            (SimpleNamespace(id=0, name="cpu0"), None, NamedDevice("cpu0")),
+            (make_foreign_namespace(id=0, name="cpu0"), None, NamedDevice("cpu0")),
             ("gpu0", "cpu0", NamedDevice("cpu0")),
         ],
     )
-    def test_device_of_goes_by_the_device_name(self, current, array_device, expected, monkeypatch):
-        monkeypatch.setitem(sys.modules, "pyclesperanto", FakePyclesperanto(current=current))
+    def test_device_of_goes_by_the_device_name(
+        self, current, array_device, expected, install_driver
+    ):
+        install_driver("pyclesperanto", FakePyclesperanto(current=current))
         data = object() if array_device is None else FakePyclesperantoArray([1], array_device)
 
         assert PYCLESPERANTO.device_of(data) == expected
 
 
 class TestCudaStreams:
-    def test_only_cuda_libraries_have_streams(self):
-        assert {library.name for library in LIBRARIES if hasattr(library, "thread_stream")} == {
-            "cupy",
-            "torch",
-        }
-
-    def test_streams_are_kept_per_thread_and_device(self, monkeypatch):
+    def test_streams_are_kept_per_thread_and_device(self, install_driver):
         module = FakeCupy()
-        monkeypatch.setitem(sys.modules, "cupy", module)
+        install_driver("cupy", module)
         cupy = ArrayLibrary.named("cupy")
 
         first = cupy.thread_stream(AcceleratorDevice(0))
@@ -255,11 +260,11 @@ class TestCudaStreams:
         assert other_thread is not first
         assert module.current == 0
 
-    def test_current_device_is_the_one_the_library_has_selected(self, monkeypatch):
+    def test_current_device_is_the_one_the_library_has_selected(self, install_driver):
         cupy_module = FakeCupy()
         cupy_module.current = 1
-        monkeypatch.setitem(sys.modules, "cupy", cupy_module)
-        monkeypatch.setitem(sys.modules, "torch", FakeTorch())
+        install_driver("cupy", cupy_module)
+        install_driver("torch", FakeTorch())
 
         assert ArrayLibrary.named("cupy").current_device() == AcceleratorDevice(1)
         assert TORCH.current_device() is None
@@ -267,35 +272,34 @@ class TestCudaStreams:
 
 class TestArraysInLists:
     @staticmethod
-    def seen_device(monkeypatch, *arguments):
+    def seen_device(*arguments):
         module = FakeCupy()
-        monkeypatch.setitem(sys.modules, "cupy", module)
-        cupy = ArrayLibrary.named("cupy")
-        wrapped = cupy.execution_wrapper(lambda *_: None, oom_recovery=True)
-        wrapped(*[argument(module) for argument in arguments])
-        streams = [stream for event, stream in module.events if event == "stream enter"]
-        return [stream.device_index for stream in streams]
+        with installed_driver_module("cupy", module):
+            cupy = ArrayLibrary.named("cupy")
+            wrapped = cupy.execution_wrapper(lambda *_: None, oom_recovery=True)
+            wrapped(*[argument(module) for argument in arguments])
+            streams = [stream for event, stream in module.events if event == "stream enter"]
+            return [stream.device_index for stream in streams]
 
-    def test_a_list_of_arrays_runs_on_their_device(self, monkeypatch):
+    def test_a_list_of_arrays_runs_on_their_device(self):
         def arrays(module):
             return [FakeCupyArray(np.zeros(2), 1, module), FakeCupyArray(np.zeros(2), 1, module)]
 
-        assert self.seen_device(monkeypatch, arrays) == [1]
+        assert self.seen_device(arrays) == [1]
 
-    def test_a_tuple_of_arrays_runs_on_their_device(self, monkeypatch):
-        assert self.seen_device(monkeypatch, lambda m: (FakeCupyArray(np.zeros(2), 1, m),)) == [1]
+    def test_a_tuple_of_arrays_runs_on_their_device(self):
+        assert self.seen_device(lambda m: (FakeCupyArray(np.zeros(2), 1, m),)) == [1]
 
-    def test_only_one_level_is_searched(self, monkeypatch):
+    def test_only_one_level_is_searched(self):
         module = FakeCupy()
-        monkeypatch.setitem(sys.modules, "cupy", module)
-        cupy = ArrayLibrary.named("cupy")
-        nested = [[FakeCupyArray(np.zeros(2), 1, module)]]
+        with installed_driver_module("cupy", module):
+            cupy = ArrayLibrary.named("cupy")
+            nested = [[FakeCupyArray(np.zeros(2), 1, module)]]
+            assert cupy._argument_device((nested,)) is None
 
-        assert cupy._argument_device((nested,)) is None
-
-    def test_arrays_on_different_devices_name_them(self, monkeypatch):
+    def test_arrays_on_different_devices_name_them(self):
         def arrays(module):
             return [FakeCupyArray(np.zeros(2), 0, module), FakeCupyArray(np.zeros(2), 1, module)]
 
         with pytest.raises(ValueError, match="accelerator:0.*accelerator:1"):
-            self.seen_device(monkeypatch, arrays)
+            self.seen_device(arrays)

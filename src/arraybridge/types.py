@@ -16,7 +16,7 @@ import sys
 from collections.abc import Iterator, Mapping, MutableMapping
 from enum import Enum, EnumMeta
 from types import MappingProxyType
-from typing import TypeGuard, TypeVar
+from typing import TYPE_CHECKING, TypeGuard, TypeVar
 
 from arraybridge.libraries import Array, ArrayLibrary
 
@@ -109,6 +109,19 @@ class _RegisteredLibraryNames(EnumMeta):
 
 class MemoryType(Enum, metaclass=_RegisteredLibraryNames):
     """The name of one registered array library."""
+
+    NUMPY: MemoryType
+    CUPY: MemoryType
+    TORCH: MemoryType
+    TENSORFLOW: MemoryType
+    JAX: MemoryType
+    PYCLESPERANTO: MemoryType
+
+    if TYPE_CHECKING:
+        _value_: str
+
+        @property
+        def value(self) -> str: ...
 
     @classmethod
     def _missing_(cls, value: object) -> MemoryType | None:

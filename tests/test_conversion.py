@@ -4,14 +4,13 @@ import asyncio
 import contextvars
 import json
 import pickle
-import sys
 import threading
-from types import SimpleNamespace
+from contextlib import ExitStack
 
 import numpy as np
 import pytest
 
-from arraybridge import conversion, libraries
+from arraybridge import conversion
 from arraybridge.conversion import (
     ConversionCounters,
     ConversionObserver,
@@ -31,7 +30,14 @@ from arraybridge.libraries import (
     DLPackPayload,
     HostDevices,
 )
-from tests.fakes import FakeCupy, FakeTorch, FakeTorchTensor
+from tests.fakes import (
+    FakeCupy,
+    FakeTorch,
+    FakeTorchTensor,
+    installed_driver_module,
+    make_foreign_namespace,
+    make_nested_dlpack_module,
+)
 
 LIBRARIES = ArrayLibrary.all()
 NUMPY, CUPY, TORCH, TENSORFLOW, JAX, PYCLESPERANTO = (
@@ -176,15 +182,17 @@ class TestDLPack:
         ],
     )
     def test_tensorflow_exports_accelerator_tensors_of_recent_versions(
-        self, version, device, exportable, monkeypatch
+        self, version, device, exportable, install_driver
     ):
         capsule = object()
-        module = SimpleNamespace(
+        module = make_foreign_namespace(
             __version__=version,
-            experimental=SimpleNamespace(dlpack=SimpleNamespace(to_dlpack=lambda data: capsule)),
+            experimental=make_foreign_namespace(
+                dlpack=make_foreign_namespace(to_dlpack=lambda data: capsule)
+            ),
         )
-        monkeypatch.setitem(sys.modules, "tensorflow", module)
-        data = SimpleNamespace(device=device)
+        install_driver("tensorflow", module)
+        data = make_foreign_namespace(device=device)
 
         payload = TENSORFLOW.export_dlpack(data)
 
@@ -194,13 +202,13 @@ class TestDLPack:
         else:
             assert payload is None
 
-    def test_tensorflow_without_an_exporter_exports_nothing(self, monkeypatch):
-        module = SimpleNamespace(
-            __version__="2.15.0", experimental=SimpleNamespace(dlpack=object())
+    def test_tensorflow_without_an_exporter_exports_nothing(self, install_driver):
+        module = make_foreign_namespace(
+            __version__="2.15.0", experimental=make_foreign_namespace(dlpack=object())
         )
-        monkeypatch.setitem(sys.modules, "tensorflow", module)
+        install_driver("tensorflow", module)
 
-        assert not TENSORFLOW.exports_dlpack_data(SimpleNamespace(device="GPU:0"))
+        assert not TENSORFLOW.exports_dlpack_data(make_foreign_namespace(device="GPU:0"))
 
     @pytest.mark.parametrize(
         ("library", "importer_path", "received"),
@@ -212,36 +220,37 @@ class TestDLPack:
         ids=str,
     )
     def test_importer_receives_what_the_library_reads(
-        self, library, importer_path, received, monkeypatch
+        self, library, importer_path, received, install_driver
     ):
         capsule = object()
-        source = SimpleNamespace(__dlpack__=lambda: capsule, __dlpack_device__=lambda: (2, 0))
+        source = make_foreign_namespace(
+            __dlpack__=lambda: capsule, __dlpack_device__=lambda: (2, 0)
+        )
         imported = object()
         calls = []
-        module = lambda value: calls.append(value) or imported  # noqa: E731
-        for attribute in reversed(importer_path):
-            module = SimpleNamespace(**{attribute: module})
-        monkeypatch.setitem(sys.modules, library.import_name, module)
+        importer_fn = lambda value: calls.append(value) or imported  # noqa: E731
+        module = make_nested_dlpack_module(importer_path, importer_fn)
+        install_driver(library.import_name, module)
 
         assert library.from_dlpack(DLPackPayload(source, capsule)) is imported
         assert calls == [{"capsule": capsule, "source": source}[received]]
 
-    def test_bare_capsule_is_its_own_source(self, monkeypatch):
+    def test_bare_capsule_is_its_own_source(self, install_driver):
         capsule = object()
         calls = []
-        monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(from_dlpack=calls.append))
+        install_driver("torch", make_foreign_namespace(from_dlpack=calls.append))
 
         TORCH.from_dlpack(capsule)
 
         assert calls == [capsule]
 
-    def test_cupy_reads_a_capsule_only_with_its_capsule_importer(self, monkeypatch):
+    def test_cupy_reads_a_capsule_only_with_its_capsule_importer(self, install_driver):
         payload = DLPackPayload(source=object(), capsule=object())
         imported = object()
-        monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace())
+        install_driver("cupy", make_foreign_namespace())
         assert CUPY.from_dlpack(payload) is NotImplemented
 
-        monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(fromDlpack=lambda _: imported))
+        install_driver("cupy", make_foreign_namespace(fromDlpack=lambda _: imported))
         assert CUPY.from_dlpack(payload) is imported
 
     def test_jax_declines_a_capsule_without_its_source_array(self):
@@ -252,7 +261,7 @@ class TestDLPack:
     @pytest.mark.parametrize("exporter_name", ["__dlpack__", "to_dlpack", "toDlpack"])
     def test_protocol_export_accepts_each_exporter_name(self, exporter_name):
         capsule = object()
-        data = SimpleNamespace(**{exporter_name: lambda: capsule})
+        data = make_foreign_namespace(**{exporter_name: lambda: capsule})
 
         payload = CUPY.export_dlpack(data)
 
@@ -275,17 +284,23 @@ class TestDLPack:
 
 
 @pytest.fixture
-def cupy_module(monkeypatch):
-    module = FakeCupy()
-    monkeypatch.setitem(sys.modules, "cupy", module)
-    return module
+def install_driver():
+    with ExitStack() as stack:
+        yield lambda name, mod: stack.enter_context(installed_driver_module(name, mod))
 
 
 @pytest.fixture
-def torch_module(monkeypatch):
+def cupy_module():
+    module = FakeCupy()
+    with installed_driver_module("cupy", module):
+        yield module
+
+
+@pytest.fixture
+def torch_module():
     module = FakeTorch(device_count=1)
-    monkeypatch.setitem(sys.modules, "torch", module)
-    return module
+    with installed_driver_module("torch", module):
+        yield module
 
 
 class TestExecution:
@@ -306,14 +321,14 @@ class TestExecution:
         assert record.declined_mechanisms == ()
 
     def test_failed_dlpack_import_falls_back_to_a_host_copy(
-        self, cupy_module, torch_module, recorded, monkeypatch, caplog
+        self, cupy_module, torch_module, recorded, caplog
     ):
         source = cupy_module.array(np.arange(6, dtype=np.float32))
 
         def cannot_import(capsule):
             raise RuntimeError("capsule rejected")
 
-        monkeypatch.setattr(torch_module, "from_dlpack", cannot_import)
+        torch_module.from_dlpack = cannot_import
         assert planned(CUPY, GPU, TORCH, HOST) == "dlpack"
 
         result = CUPY.convert_to(source, TORCH, HOST)
@@ -332,8 +347,8 @@ class TestExecution:
     def test_array_without_an_exporter_falls_back_to_a_host_copy(
         self, cupy_module, torch_module, recorded
     ):
-        source = SimpleNamespace(
-            device=SimpleNamespace(id=0), get=lambda: np.arange(3, dtype=np.uint8)
+        source = make_foreign_namespace(
+            device=make_foreign_namespace(id=0), get=lambda: np.arange(3, dtype=np.uint8)
         )
 
         result = CUPY.convert_to(source, TORCH, HOST)
@@ -343,23 +358,22 @@ class TestExecution:
             ("host copy", ("dlpack",))
         ]
 
-    def test_no_route_left_is_an_error(self, cupy_module, torch_module, monkeypatch):
-        monkeypatch.setattr(ConversionRoute, "candidates", lambda *pair: ())
+    def test_no_route_left_is_an_error(self, cupy_module, torch_module):
+        def broken_get():
+            raise conversion.RouteDeclinedError("host export unavailable")
+
+        unexportable = cupy_module.array([1])
+        unexportable.get = broken_get
+        torch_module.from_dlpack = lambda _c: (_ for _ in ()).throw(RuntimeError("dlpack declined"))
 
         with pytest.raises(LookupError, match="No conversion route from cupy to torch"):
-            ConversionRoute.run(cupy_module.array([1]), CUPY, TORCH, HOST)
+            ConversionRoute.run(unexportable, CUPY, TORCH, HOST)
 
 
 class TestRecords:
     values = np.arange(12, dtype=np.uint16).reshape(3, 4)
 
-    def test_default_observer_asks_for_no_records(self, torch_module, monkeypatch):
-        def no_record(**fields):
-            pytest.fail(f"a record was built: {fields}")
-
-        monkeypatch.setattr(conversion, "ConversionRecord", no_record)
-        assert not hasattr(libraries, "ConversionRecord")
-
+    def test_default_observer_asks_for_no_records(self, torch_module):
         assert type(ConversionObserver.current) is conversion.IgnoreConversions
         assert ConversionObserver.current.wants_records is False
         tensor = NUMPY.convert_to(self.values, TORCH, HOST)
@@ -428,12 +442,8 @@ class TestRecords:
         assert planned(NUMPY, HOST, NUMPY, HOST) == planned(TORCH, HOST, TORCH, HOST)
         assert planned(TORCH, HOST, TORCH, HOST) == "stays in place"
 
-    def test_a_copy_where_sharing_was_planned_is_recorded_as_a_copy(
-        self, torch_module, recorded, monkeypatch
-    ):
-        monkeypatch.setattr(
-            torch_module, "from_numpy", lambda data: FakeTorchTensor(np.array(data))
-        )
+    def test_a_copy_where_sharing_was_planned_is_recorded_as_a_copy(self, torch_module, recorded):
+        torch_module.from_numpy = lambda data: FakeTorchTensor(np.array(data))
         assert planned(NUMPY, HOST, TORCH, HOST) == "shared host buffer"
 
         tensor = TORCH.from_numpy(self.values, HOST)

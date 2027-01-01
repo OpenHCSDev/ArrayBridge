@@ -10,7 +10,7 @@ attribute access instead of at import time. Declaration-only consumers
 NumPy/numcodecs import cost.
 """
 
-__version__ = "0.5.5"
+__version__ = "0.6.0"
 
 _LAZY_EXPORTS: dict[str, str] = {
     "MemoryType": ".types",

@@ -58,8 +58,8 @@ class ArrayAxisSlice(DeclaredRecord):
 
     @classmethod
     def from_slice(cls, raw: slice) -> ArrayAxisSlice:
-        start = NullPresence.map_value(raw.start, _index_int)
-        stop = NullPresence.map_value(raw.stop, _index_int)
+        start = _index_int(raw.start) if NullPresence.holds_value(raw.start) else None
+        stop = _index_int(raw.stop) if NullPresence.holds_value(raw.stop) else None
         step = _index_int(raw.step) if NullPresence.holds_value(raw.step) else 1
         return cls(start=start, stop=stop, step=step)
 

@@ -1,0 +1,203 @@
+[
+  {
+    "path": "README.md",
+    "source_sha256": "841b88093352e3dc6f36cb261099fe6a27a97c14ef50ddc2e859068e50f75d66",
+    "audience": [
+      "scientific Python developers",
+      "pipeline authors"
+    ],
+    "user_need": "Understand ArrayBridge device values, explicit conversions, decorators, conversion route planning, and per-library array operations.",
+    "diataxis": "explanation",
+    "authority": [
+      {
+        "path": "src/arraybridge/converters.py",
+        "sha256": "d03195c2cb90fa042fedd968dc18b35ead2876235d0b6a72b09ceb5d4a4be451",
+        "role": "Defines convert_memory and detect_memory_type demonstrated in the README quick start.",
+        "symbols": [
+          "convert_memory",
+          "detect_memory_type"
+        ]
+      },
+      {
+        "path": "src/arraybridge/conversion.py",
+        "sha256": "a347ad634d7ffacc8e100dddd23f31f842be859776fac30d8dd39acff9b0bb65",
+        "role": "Defines ConversionRoute.planned and ConversionCounters shown in the route planning and accounting sections.",
+        "symbols": [
+          "ConversionRoute",
+          "ConversionCounters"
+        ]
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants"
+    ]
+  },
+  {
+    "path": "docs/source/index.rst",
+    "source_sha256": "80e794f3c701add69e76977224712f0bde8266219b315cccbd5ad6d4073c8e26",
+    "audience": [
+      "ArrayBridge users",
+      "OpenHCSDev contributors"
+    ],
+    "user_need": "Navigate directly to the tutorial, how-to, explanation, and API reference quadrants.",
+    "diataxis": "explanation",
+    "authority": [
+      {
+        "path": "src/arraybridge/__init__.py",
+        "sha256": "dda42a1b87c3b9a137529ae2f42aa6bea8ad992b7e7ca2b4c9e4c04c850f26cb",
+        "role": "Declares the public package exports and version projected by Sphinx."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops build-docs"
+    ]
+  },
+  {
+    "path": "docs/source/tutorials/first_conversion.rst",
+    "source_sha256": "b1a9a68f1a76e5428694193e72e406522f1df843e2a75b51835b206942be956c",
+    "audience": [
+      "new ArrayBridge users"
+    ],
+    "user_need": "Run an end-to-end conversion, route inspection, dtype-preserving decorator, and 3D slice stack workflow.",
+    "diataxis": "tutorial",
+    "authority": [
+      {
+        "path": "src/arraybridge/stack_utils.py",
+        "sha256": "0bf0a036140910a61b9c960d59a3759801a966580518eba625b9840ea837a981",
+        "role": "Implements stack_slices and unstack_slices exercised in step 2 of the tutorial.",
+        "symbols": [
+          "stack_slices",
+          "unstack_slices"
+        ]
+      },
+      {
+        "path": "src/arraybridge/decorators.py",
+        "sha256": "2caaf33b8757e1b743545f523ddf34c42fc66202ff32aaf9bc1fad55ee779ac6",
+        "role": "Implements DtypeConversion and library memory decorators exercised in step 2.",
+        "symbols": [
+          "DtypeConversion",
+          "wrap_dtype_preserving_callable"
+        ]
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants"
+    ]
+  },
+  {
+    "path": "docs/source/how_to/register_a_framework.rst",
+    "source_sha256": "5deeea2a80cd1e0966d3459c11a77a2dbc7adccd62c5c8ae2ef60a6e1b43321c",
+    "audience": [
+      "framework integrators",
+      "library authors"
+    ],
+    "user_need": "Inspect array geometry, project strided ROI wire selections, and extend ArrayLibrary or ArrayPayload cleanly.",
+    "diataxis": "how-to",
+    "authority": [
+      {
+        "path": "src/arraybridge/array_geometry.py",
+        "sha256": "1a82b7063be1cd84680f3345ce060b7d72c55f145645f7612e37364284d80c16",
+        "role": "Implements ArrayGeometry.require_from_value used in the how-to snippet.",
+        "symbols": [
+          "ArrayGeometry"
+        ]
+      },
+      {
+        "path": "src/arraybridge/wire_frame.py",
+        "sha256": "79bd526838afabaa5f42e60ab25fd5f7840a974e2f178f8f605b9435f58960e8",
+        "role": "Implements ArrayAxisSlice and ArrayRoiSelection.from_slices used in the ROI wire selection snippet.",
+        "symbols": [
+          "ArrayAxisSlice",
+          "ArrayRoiSelection"
+        ]
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants"
+    ]
+  },
+  {
+    "path": "docs/source/explanation/routes_and_devices.rst",
+    "source_sha256": "cc0f94bba24e1fbc1e4261b21e00e31a638aa94136bb120074d736521d934f08",
+    "audience": [
+      "pipeline compiler authors",
+      "GPU systems engineers"
+    ],
+    "user_need": "Understand the five-step ConversionRoute priority lattice, per-library device numbering, and thread-local CUDA stream isolation.",
+    "diataxis": "explanation",
+    "authority": [
+      {
+        "path": "src/arraybridge/conversion.py",
+        "sha256": "a3afcb7c6cefcd51d77917608828c70cf5bd39deff41288fe432448466e33db8",
+        "role": "Declares ConversionRoute and its concrete mechanism subclasses.",
+        "symbols": [
+          "ConversionRoute",
+          "StaysInPlace",
+          "DeviceMove",
+          "DLPackExchange",
+          "HostExchange",
+          "SharedHostBuffer",
+          "HostCopy"
+        ]
+      },
+      {
+        "path": "src/arraybridge/devices.py",
+        "sha256": "e943a85f87df70bbcce825f74fa64afbd0d3d06f171067c5132e45b43b5106f2",
+        "role": "Declares Device, HostDevice, AcceleratorDevice, and NamedDevice.",
+        "symbols": [
+          "Device",
+          "HostDevice",
+          "AcceleratorDevice",
+          "NamedDevice"
+        ]
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants"
+    ]
+  },
+  {
+    "path": "docs/source/reference/api.rst",
+    "source_sha256": "f148ea1e35038a5e713520aaa4ed357e4d3850dca0d1ba805d1621b5b0de098e",
+    "audience": [
+      "downstream callers",
+      "maintainers"
+    ],
+    "user_need": "Look up live registered subclasses, dataclass fields, and module signatures across ArrayBridge.",
+    "diataxis": "reference",
+    "authority": [
+      {
+        "path": "src/arraybridge/libraries.py",
+        "sha256": "6ad84957e4f67eefe965701c172f9266e315a6f8d5412e1d0555d3d6eaf58637",
+        "role": "Declares ArrayLibrary and all built-in framework subclasses projected by openhcsdev-family-members.",
+        "symbols": [
+          "ArrayLibrary"
+        ]
+      },
+      {
+        "path": "src/arraybridge/types.py",
+        "sha256": "d81f95f3fab6b48ddf2c04e5b3bf400b183bbf65fa6fede9e249e2d30172c432",
+        "role": "Declares MemoryType and MemoryContractAttribute documented via autodoc.",
+        "symbols": [
+          "MemoryType",
+          "MemoryContractAttribute"
+        ]
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops build-docs"
+    ]
+  }
+]

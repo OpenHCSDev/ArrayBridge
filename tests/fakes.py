@@ -7,6 +7,8 @@ fake implements only what the library class calls and writes what was done to
 how ``ArrayLibrary.of`` recognises them.
 """
 
+import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -305,3 +307,32 @@ def fake_jax(*platforms):
         return [each for each in devices if platform in (None, each.platform)]
 
     return SimpleNamespace(devices=list_devices)
+
+
+@contextmanager
+def installed_driver_module(name: str, module: object):
+    """Temporarily register a foreign driver module in sys.modules."""
+    had_prev = name in sys.modules
+    prev = sys.modules.get(name)
+    sys.modules.__setitem__(name, module)
+    try:
+        yield module
+    finally:
+        if had_prev:
+            if prev is not None:
+                sys.modules.__setitem__(name, prev)
+        else:
+            sys.modules.pop(name, None)
+
+
+def make_foreign_namespace(**attrs: object) -> object:
+    """Construct a lightweight foreign driver object inside tests/fakes.py."""
+    return SimpleNamespace(**attrs)
+
+
+def make_nested_dlpack_module(path: tuple[str, ...], fn: object) -> object:
+    """Build a nested foreign module namespace terminating in a DLPack importer."""
+    current: object = fn
+    for attribute in reversed(path):
+        current = SimpleNamespace(**{attribute: current})
+    return current

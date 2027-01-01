@@ -106,8 +106,7 @@ def stack_slices(slices: list[Array], memory_type: str, device: Device) -> Array
     # 🔍 MEMORY CONVERSION LOGGING: Only log when conversions happen or issues occur
     if conversion_count > 0:
         logger.debug(
-            f"🔄 STACK_SLICES: Converted {conversion_count}/{len(slices)} "
-            f"slices to {memory_type}"
+            f"🔄 STACK_SLICES: Converted {conversion_count}/{len(slices)} slices to {memory_type}"
         )
     # Silent success for no-conversion cases to reduce log pollution
 
@@ -161,8 +160,7 @@ def unstack_slices(
         for i, slice_data in enumerate(slices):
             if not _is_2d(slice_data):
                 raise ValueError(
-                    f"Extracted slice at index {i} is not 2D. "
-                    f"This indicates a malformed 3D array."
+                    f"Extracted slice at index {i} is not 2D. This indicates a malformed 3D array."
                 )
 
     # 🔍 MEMORY CONVERSION LOGGING: Only log conversions or issues

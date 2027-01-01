@@ -1,7 +1,6 @@
 """``MemoryType`` is the registered library names as an enum, and nothing more."""
 
 import pickle
-from types import SimpleNamespace
 
 import pytest
 
@@ -62,7 +61,10 @@ def test_package_root_exports_resolve():
 
 class TestMemoryContractAttribute:
     def test_reads_and_writes_object_namespaces(self):
-        namespace = SimpleNamespace()
+        class _Holder:
+            pass
+
+        namespace = _Holder()
 
         MemoryContractAttribute.EXECUTION.write(namespace, "torch")
 
@@ -75,3 +77,20 @@ class TestMemoryContractAttribute:
 
         assert MemoryContractAttribute.INPUT.read(namespace) == "numpy"
         assert MemoryContractAttribute.OUTPUT.read(namespace) is None
+
+
+def test_runtime_parameters_and_cuda_roles_are_nominal_declarations():
+    from python_introspect import RuntimeParameterDeclarationABC
+
+    from arraybridge import conversion, libraries
+    from arraybridge.decorators import DtypeConversionConfig, SliceBySliceRuntimeParameter
+    from arraybridge.libraries import CudaLibrary
+
+    assert issubclass(DtypeConversionConfig, RuntimeParameterDeclarationABC)
+    assert issubclass(SliceBySliceRuntimeParameter, RuntimeParameterDeclarationABC)
+    assert not hasattr(libraries, "ConversionRecord")
+    assert type(conversion.ConversionObserver.current) is conversion.IgnoreConversions
+    assert {library.name for library in ArrayLibrary.all() if isinstance(library, CudaLibrary)} == {
+        "cupy",
+        "torch",
+    }
